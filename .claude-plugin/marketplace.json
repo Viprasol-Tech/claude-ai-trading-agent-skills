@@ -1,0 +1,26 @@
+{
+  "name": "claude-ai-trading-agent-skills",
+  "description": "Free Claude Code skills for building LLM trading agents that cannot blow up an account: deterministic order gates, prompt-injection defence, training-data leakage in backtests, safe broker MCP servers and audit trails.",
+  "owner": {
+    "name": "Viprasol Tech",
+    "url": "https://viprasol.com"
+  },
+  "plugins": [
+    {
+      "name": "agent-trading-guard",
+      "source": "./plugins/agent-trading-guard",
+      "description": "6 skills: agent-architecture, order-gate, prompt-injection-defense, llm-backtest-leakage, broker-mcp-servers and agent-ops-audit, with a tested order gate and a backtest leakage audit.",
+      "category": "finance",
+      "tags": [
+        "ai-agents",
+        "llm",
+        "trading-bot",
+        "mcp",
+        "prompt-injection",
+        "risk-management",
+        "backtesting",
+        "guardrails"
+      ]
+    }
+  ]
+}

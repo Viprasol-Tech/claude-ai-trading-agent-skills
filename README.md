@@ -1,0 +1,157 @@
+<div align="center">
+
+<img src=".github/social-preview.png" alt="Claude AI Trading Agent Skills: Claude Code skills for LLM trading agents that cannot blow up an account." width="100%">
+
+### Claude Code skills for AI trading agents that cannot blow up an account
+
+**The model proposes, code decides · deterministic order gate · prompt-injection defence · training-data leakage in LLM backtests · safe broker MCP servers · audit trails**<br>
+For TradingAgents-style multi-agent systems, Claude and GPT trading bots, and broker MCP servers.
+
+[![Stars](https://img.shields.io/github/stars/Viprasol-Tech/claude-ai-trading-agent-skills?style=for-the-badge&logo=github&color=d9ae58)](https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills/stargazers)
+[![License: MIT](https://img.shields.io/badge/license-MIT-25342f?style=for-the-badge)](LICENSE)
+[![Claude Code](https://img.shields.io/badge/Claude_Code-skills_%2B_plugin-d97757?style=for-the-badge)](https://code.claude.com/docs/en/skills)
+[![Skills](https://img.shields.io/badge/skills-6-765820?style=for-the-badge)](#-whats-inside)
+[![CI](https://img.shields.io/github/actions/workflow/status/Viprasol-Tech/claude-ai-trading-agent-skills/ci.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills/actions/workflows/ci.yml)
+
+[Quick start](#-quick-start) · [What's inside](#-whats-inside) · [Examples](#-just-ask) · [Scripts](#-bundled-scripts) · [Changelog](CHANGELOG.md)
+
+</div>
+
+---
+
+## 💬 Just ask
+
+Install once, then talk to Claude Code normally. The right skill loads by itself.
+
+```text
+> My agent calls place_order directly. Redesign it so a bad output can't lose money.
+> Add an order gate with position caps, a daily loss limit and a kill switch.
+> Our agent reads news and Reddit. How could someone prompt-inject it into trading?
+> Our LLM strategy made 80% in a 2023-2024 backtest. Is that real?
+> Build an Alpaca MCP server for Claude with read-only and trading tools separated.
+> Which Claude Code permission rules and hooks should guard a broker MCP server?
+> What should we log and monitor before this agent trades real money?
+```
+
+## 📦 What's inside
+
+| Skill | What it does |
+| --- | --- |
+| 🏗️ **`agent-architecture`** | Read tools separated from trade tools, structured proposals, approval tiers, least-privilege broker keys, broker state over model memory, retry/cost/time limits, multi-agent systems. |
+| 🚦 **`order-gate`** | A **deterministic gate** between the model and the broker: allow-list, unknown-field rejection, replayed IDs, price band, size and position caps, long-only, daily loss, stops, trading window, kill switch. Ships the gate. |
+| 🛡️ **`prompt-injection-defense`** | Indirect injection from news, social posts, filings, tool results and other agents; readers with no order tools; complete mediation; OWASP LLM and Agentic Top 10 mapping; red-team cases. |
+| 🧪 **`llm-backtest-leakage`** | Why backtests before a model's training cutoff measure memory, why masking names and dates is not a fix, point-in-time models, forward tests. Ships a **leakage audit**. |
+| 🔌 **`broker-mcp-servers`** | MCP server design for brokers (spec 2026-07-28): proposal tools, untrusted annotations, `outputSchema`, elicitation, OAuth without token passthrough, Claude Code deny/ask/allow rules and blocking hooks, paper endpoints. |
+| 📋 **`agent-ops-audit`** | Decision audit trail, monitoring, kill switch, change management, paper-to-live promotion, incident response, and what FINRA, SEC, SEBI and the EU AI Act say today. |
+
+Facts come from the MCP specification, Claude Code, OWASP, Anthropic and
+OpenAI documentation, peer-reviewed and working papers, and regulators'
+pages (checked November 2026), linked from each skill's `reference.md`.
+Engineering guidance only, not investment advice.
+
+## ⚡ Quick start
+
+**Option A: Claude Code plugin (recommended)**
+
+```bash
+claude plugin marketplace add Viprasol-Tech/claude-ai-trading-agent-skills
+claude plugin install agent-trading-guard@claude-ai-trading-agent-skills
+```
+
+Skills are then available as `/agent-trading-guard:<skill>` and load
+automatically when your request matches.
+
+Want every Viprasol plugin? Add the [Viprasol marketplace](https://github.com/Viprasol-Tech/claude-plugins) once:
+`claude plugin marketplace add Viprasol-Tech/claude-plugins`, then
+`claude plugin install <plugin>@viprasol`.
+
+**Option B: installer** (copies the skills to `~/.claude/skills`)
+
+```bash
+git clone https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills
+cd claude-ai-trading-agent-skills
+bash install.sh                                        # macOS / Linux
+powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
+```
+
+No API keys, no accounts, no network calls. The scripts need only Python 3.10+.
+
+## 🧰 Bundled scripts
+
+**`order_gate.py`** - a model's "buy 500 now" meets the policy:
+
+```text
+$ python order_gate.py --policy policy.json --state state.json --order '{"symbol":"AAPL","side":"buy","qty":"500","type":"limit","limit_price":"181","client_order_id":"agent-0009"}'
+{
+  "decision": "REJECT",
+  "reasons": [
+    "qty 500 above max_order_qty",
+    "notional 90500 above max_order_notional",
+    "worst-case position 550 (incl. open orders) above limit 200",
+    "new risk needs a stop_loss"
+  ], ...
+}
+```
+
+**`leakage_audit.py`** - did the backtest score skill or memory?
+
+```text
+$ python leakage_audit.py decisions.csv --cutoff 2026-07-01
+pre-cutoff   n=120   mean=+0.6415% hit=71.7% t=5.19
+post-cutoff  n=60    mean=-0.0377% hit=46.7% t=-0.21
+pre better than post: t=3.08, one-sided p=0.0010
+VERDICT: LEAKAGE LIKELY: pre-cutoff results are significantly better than post-cutoff
+```
+
+## 🗂️ Repository layout
+
+```text
+.claude-plugin/marketplace.json          marketplace manifest
+plugins/agent-trading-guard/
+  .claude-plugin/plugin.json             plugin manifest
+  skills/<skill>/SKILL.md                one folder per skill
+  skills/<skill>/reference.md            sources and open questions
+  skills/order-gate/scripts/order_gate.py
+  skills/llm-backtest-leakage/scripts/leakage_audit.py
+tests/validate_repo.py                   CI: manifests, frontmatter, links, scripts
+```
+
+## ⚠️ Disclaimer
+
+This project is for **educational and engineering purposes only** and is **not
+financial, investment or legal advice**. No guardrail makes an autonomous
+trading agent safe on its own: start on paper accounts, keep broker-side
+limits on, and keep a human able to stop it. Viprasol Tech is not affiliated
+with Anthropic, OpenAI, OWASP, the MCP project, any broker or any regulator
+mentioned here.
+
+## 🤝 Contributing
+
+Corrections with a link to the official source are the most valuable
+contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) and run
+`python tests/validate_repo.py` before opening a PR. More free Claude Code
+packs from Viprasol:
+[claude-trading-skills](https://github.com/Viprasol-Tech/claude-trading-skills) ·
+[claude-options-trading-skills](https://github.com/Viprasol-Tech/claude-options-trading-skills) ·
+[claude-prop-firm-skills](https://github.com/Viprasol-Tech/claude-prop-firm-skills) ·
+[claude-market-data-skills](https://github.com/Viprasol-Tech/claude-market-data-skills) ·
+[claude-tradingview-automation-skills](https://github.com/Viprasol-Tech/claude-tradingview-automation-skills) ·
+[claude-crypto-bot-skills](https://github.com/Viprasol-Tech/claude-crypto-bot-skills) ·
+[claude-fintech-skills](https://github.com/Viprasol-Tech/claude-fintech-skills) ·
+[claude-india-stack-skills](https://github.com/Viprasol-Tech/claude-india-stack-skills) ·
+[claude-voice-agent-skills](https://github.com/Viprasol-Tech/claude-voice-agent-skills) ·
+[claude-video-editing-skills](https://github.com/Viprasol-Tech/claude-video-editing-skills).
+
+## 📬 Contact — Viprasol Tech Private Limited
+
+Building an AI trading agent and want real risk controls around it? We
+design and build trading systems, broker integrations and AI agents.
+
+- 🌐 Website: [viprasol.com](https://viprasol.com)
+- ✉️ Email: [support@viprasol.com](mailto:support@viprasol.com)
+- 💬 Telegram: [t.me/viprasol_help](https://t.me/viprasol_help) · 📱 WhatsApp: +91 96336 52112
+- 🐙 GitHub: [@Viprasol-Tech](https://github.com/Viprasol-Tech) · 💼 [LinkedIn](https://www.linkedin.com/in/viprasol/) · 𝕏 [@viprasol](https://twitter.com/viprasol)
+
+## License
+
+[MIT](LICENSE) © 2026 Viprasol Tech Private Limited

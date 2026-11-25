@@ -1,0 +1,31 @@
+{
+  "name": "agent-trading-guard",
+  "displayName": "Agent Trading Guard",
+  "version": "1.0.0",
+  "description": "Claude Code skills for safe LLM trading agents: proposal-then-gate architecture, a deterministic order gate (allow-lists, price bands, position caps, daily loss, kill switch), indirect prompt-injection defence for news and filings, training-cutoff leakage in LLM backtests, broker MCP servers with least privilege, and audit logging.",
+  "author": {
+    "name": "Viprasol Tech",
+    "email": "support@viprasol.com",
+    "url": "https://viprasol.com"
+  },
+  "homepage": "https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills",
+  "repository": "https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills",
+  "license": "MIT",
+  "keywords": [
+    "ai-agents",
+    "llm-agents",
+    "trading-agents",
+    "ai-trading",
+    "trading-bot",
+    "mcp",
+    "model-context-protocol",
+    "prompt-injection",
+    "guardrails",
+    "risk-management",
+    "lookahead-bias",
+    "backtesting",
+    "claude",
+    "claude-code-skills",
+    "algo-trading"
+  ]
+}
