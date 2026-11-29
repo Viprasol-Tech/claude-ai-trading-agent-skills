@@ -34,3 +34,9 @@ jobs:
         run: |
           bash install.sh "$RUNNER_TEMP/skills"
           test "$(ls "$RUNNER_TEMP/skills" | wc -l)" -eq 6
+      - name: Installer smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./install.ps1 "$env:RUNNER_TEMP\skills"
+          if ((Get-ChildItem "$env:RUNNER_TEMP\skills" -Directory).Count -ne 6) { exit 1 }
