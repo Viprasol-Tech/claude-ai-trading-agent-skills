@@ -131,6 +131,7 @@ Corrections with a link to the official source are the most valuable
 contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) and run
 `python tests/validate_repo.py` before opening a PR. More free Claude Code
 packs from Viprasol:
+[claude-prediction-market-skills](https://github.com/Viprasol-Tech/claude-prediction-market-skills) ·
 [claude-audio-editing-skills](https://github.com/Viprasol-Tech/claude-audio-editing-skills) ·
 [claude-ml-trading-skills](https://github.com/Viprasol-Tech/claude-ml-trading-skills) ·
 [claude-trading-skills](https://github.com/Viprasol-Tech/claude-trading-skills) ·
