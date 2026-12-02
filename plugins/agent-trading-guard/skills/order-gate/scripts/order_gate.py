@@ -176,7 +176,7 @@ def validate_state(s: dict) -> list[str]:
         return ["state must be an object"]
     errs = [f"state.{k} missing or not {t.__name__ if isinstance(t, type) else 'a number'}"
             for k, t in STATE_KEYS.items() if k not in s or not isinstance(s[k], t) or isinstance(s[k], bool)]
-    if "kill_switch" in s and s.get("kill_switch") not in KILL_VALUES:
+    if "kill_switch" in s and not (isinstance(s["kill_switch"], str) and s["kill_switch"] in KILL_VALUES):
         errs.append(f"state.kill_switch {s.get('kill_switch')!r} is not one of {sorted(KILL_VALUES)}")
     for k in ("orders_today", "reducing_orders_today"):
         if isinstance(s.get(k), int) and s[k] < 0:
@@ -204,7 +204,7 @@ def in_window(now: datetime, window: list[str], tz: tzinfo) -> bool:
 
 def check(order: dict, policy: dict, state: dict, now: datetime) -> tuple[bool, list[str], dict]:
     """Return (allowed, reasons, normalised order). Pure function: no I/O. Fails closed."""
-    if not isinstance(now, datetime) or now.tzinfo is None:
+    if not isinstance(now, datetime) or now.utcoffset() is None:
         return False, ["now must be a time-zone-aware datetime"], {}
     errs = validate_policy(policy) + validate_state(state)
     if errs:
@@ -387,7 +387,7 @@ def _self_test() -> None:
     assert check({**flat_close, "qty": "20"}, pol, st_loss, now)[0]
     assert "daily loss" in rej(state=st_loss, client_order_id="agent-0004")
     # kill switch fails closed on unknown values; halt blocks even closes
-    for k in ("Halt", "HALT", "on", "close-only", None, True, 1):
+    for k in ("Halt", "HALT", "on", "close-only", None, True, 1, [], {}):
         assert "kill_switch" in rej(state={**st, "kill_switch": k}), k
     assert "halt" in rej(order=flat_close, state={**st, "kill_switch": "halt"})
     # missing or malformed state fails closed
