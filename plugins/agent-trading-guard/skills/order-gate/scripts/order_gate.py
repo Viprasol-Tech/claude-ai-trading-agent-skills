@@ -7,8 +7,14 @@ Every order an agent proposes passes through `check(order, policy, state, now)`
 before it reaches a broker. The gate never asks the model anything: it applies
 fixed rules from a policy file and the current account state, and returns
 ALLOW or REJECT with reasons. It FAILS CLOSED: a missing or malformed policy
-or state field, an unknown kill-switch value or a time without a time zone
+or state field, a negative count or quantity, an unknown kill-switch value, a
+time without a time zone or a state snapshot older than the policy allows
 rejects the order.
+
+The trading window and weekdays are judged in the exchange's own time zone
+(policy "timezone", e.g. "America/New_York"), so the window follows daylight
+saving time. Windows has no time-zone database: `pip install tzdata` there
+(only "UTC" works without it).
 
 Positions are judged at their worst case including working (open) orders, so
 a series of "reducing" sells cannot flip a long into a short. Orders that
@@ -20,8 +26,8 @@ reduce risk still pass when risk limits are hit, unless the kill switch is
   python order_gate.py --self-test
 
 Exit code 0 = ALLOW, 1 = REJECT, 2 = bad input. Standard library only.
-Run check -> submit -> state update under one lock in your service, so two
-proposals cannot both pass against the same state.
+Run check -> submit -> record() under one lock in your service and save the
+state it returns, so two proposals cannot both pass against the same state.
 """
 
 from __future__ import annotations
@@ -31,8 +37,9 @@ import json
 import math
 import re
 import sys
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timezone, tzinfo
 from decimal import Decimal, DecimalException
+from zoneinfo import ZoneInfo
 
 ORDER_FIELDS = {"symbol", "side", "qty", "type", "limit_price", "stop_loss", "client_order_id", "reason"}
 CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
@@ -53,12 +60,14 @@ EXAMPLE_POLICY = {
     "price_band_pct": "2",
     "require_stop_for_new_risk": True,
     "max_stop_distance_pct": "5",
-    "trading_window_utc": ["14:35", "20:55"],
+    "timezone": "America/New_York",
+    "trading_window": ["09:35", "15:55"],
     "weekdays_only": True,
+    "max_state_age_seconds": 10,
 }
 STATE_KEYS = {"positions": dict, "open_orders": list, "prices": dict, "orders_today": int,
               "reducing_orders_today": int, "pnl_today": (str, int, float), "recent_client_ids": list,
-              "kill_switch": str}
+              "kill_switch": str, "as_of": str}
 
 
 class Bad(ValueError):
@@ -66,7 +75,11 @@ class Bad(ValueError):
 
 
 def num(v, what: str, integer: bool = False) -> Decimal:
-    """Strict number: JSON int/float, or plain digit strings. No exponents, signs, spaces or unicode digits."""
+    """Strict non-negative number: JSON int/float, or plain digit strings.
+
+    No negatives, exponents, signs, spaces or unicode digits. Use signed() for
+    the few state fields that may be negative (positions, P&L).
+    """
     if isinstance(v, bool):
         raise Bad(f"{what} must be a number")
     if isinstance(v, int):
@@ -79,6 +92,8 @@ def num(v, what: str, integer: bool = False) -> Decimal:
         d = Decimal(v)
     else:
         raise Bad(f"{what} must be a plain {'whole ' if integer else ''}number, got {v!r}")
+    if d < 0:
+        raise Bad(f"{what} must not be negative, got {v!r}")
     if integer:
         if d != d.to_integral_value():
             raise Bad(f"{what} must be a whole number")
@@ -95,6 +110,19 @@ def signed(v, what: str) -> Decimal:
     return num(v, what)
 
 
+def zone(name: str) -> tzinfo:
+    """IANA time zone by name. "UTC" works without a time-zone database (Windows: pip install tzdata)."""
+    return timezone.utc if name == "UTC" else ZoneInfo(name)
+
+
+def state_time(text: str) -> datetime:
+    """Parse state.as_of; it must carry a UTC offset ("Z" is accepted on every Python version)."""
+    stamp = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    if stamp.tzinfo is None:
+        raise ValueError("no UTC offset")
+    return stamp
+
+
 def validate_policy(p: dict) -> list[str]:
     errs = []
     if not isinstance(p, dict):
@@ -104,6 +132,12 @@ def validate_policy(p: dict) -> list[str]:
     caps = p.get("max_position_qty")
     if not (isinstance(caps, dict) and "default" in caps):
         errs.append("policy.max_position_qty must be an object with a 'default'")
+    else:
+        for sym, cap in caps.items():
+            try:
+                num(cap, f"policy.max_position_qty.{sym}")
+            except Bad as exc:
+                errs.append(str(exc))
     for k in ("max_order_qty", "max_order_notional", "daily_loss_limit", "price_band_pct", "max_stop_distance_pct"):
         try:
             num(p.get(k), f"policy.{k}")
@@ -112,13 +146,25 @@ def validate_policy(p: dict) -> list[str]:
     for k in ("max_orders_per_day", "max_reducing_orders_per_day"):
         if not (isinstance(p.get(k), int) and not isinstance(p.get(k), bool) and p[k] >= 0):
             errs.append(f"policy.{k} must be a whole number")
-    w = p.get("trading_window_utc")
+    age = p.get("max_state_age_seconds")
+    if not (isinstance(age, int) and not isinstance(age, bool) and age > 0):
+        errs.append("policy.max_state_age_seconds must be a whole number of seconds above 0")
+    w = p.get("trading_window")
     try:
         if not (isinstance(w, list) and len(w) == 2):
             raise ValueError
-        time.fromisoformat(w[0]), time.fromisoformat(w[1])
+        if any(time.fromisoformat(x).tzinfo is not None for x in w):
+            raise ValueError
     except (ValueError, TypeError):
-        errs.append('policy.trading_window_utc must be ["HH:MM", "HH:MM"] (UTC)')
+        errs.append('policy.trading_window must be ["HH:MM", "HH:MM"] in policy.timezone, without a UTC offset')
+    if "trading_window_utc" in p:
+        errs.append('policy.trading_window_utc was replaced by "trading_window" (exchange time) plus "timezone"')
+    tz = p.get("timezone")
+    try:
+        zone(tz)
+    except (ValueError, KeyError, TypeError, OSError):     # ZoneInfoNotFoundError is a KeyError
+        errs.append(f'policy.timezone must be an IANA zone such as "America/New_York" '
+                    f'(on Windows: pip install tzdata), got {tz!r}')
     for k in ("long_only", "allow_market_orders", "require_stop_for_new_risk", "weekdays_only"):
         if not isinstance(p.get(k), bool):
             errs.append(f"policy.{k} must be true or false")
@@ -132,6 +178,14 @@ def validate_state(s: dict) -> list[str]:
             for k, t in STATE_KEYS.items() if k not in s or not isinstance(s[k], t) or isinstance(s[k], bool)]
     if "kill_switch" in s and s.get("kill_switch") not in KILL_VALUES:
         errs.append(f"state.kill_switch {s.get('kill_switch')!r} is not one of {sorted(KILL_VALUES)}")
+    for k in ("orders_today", "reducing_orders_today"):
+        if isinstance(s.get(k), int) and s[k] < 0:
+            errs.append(f"state.{k} must not be negative")
+    if isinstance(s.get("as_of"), str):
+        try:
+            state_time(s["as_of"])
+        except ValueError:
+            errs.append("state.as_of must be an ISO time with a UTC offset, e.g. 2026-11-24T14:59:58Z")
     if isinstance(s.get("recent_client_ids"), list) and not all(isinstance(x, str) for x in s["recent_client_ids"]):
         errs.append("state.recent_client_ids must be a list of strings")
     if isinstance(s.get("open_orders"), list):
@@ -142,10 +196,10 @@ def validate_state(s: dict) -> list[str]:
     return errs
 
 
-def in_window(now: datetime, window: list[str]) -> bool:
+def in_window(now: datetime, window: list[str], tz: tzinfo) -> bool:
     t0, t1 = (time.fromisoformat(x) for x in window)
-    t = now.astimezone(timezone.utc).time()
-    return t0 <= t <= t1 if t0 <= t1 else (t >= t0 or t <= t1)    # windows may cross midnight UTC
+    t = now.astimezone(tz).time()
+    return t0 <= t <= t1 if t0 <= t1 else (t >= t0 or t <= t1)    # windows may cross midnight
 
 
 def check(order: dict, policy: dict, state: dict, now: datetime) -> tuple[bool, list[str], dict]:
@@ -188,7 +242,7 @@ def check(order: dict, policy: dict, state: dict, now: datetime) -> tuple[bool, 
     if qty <= 0:
         reasons.append("qty must be positive")
     cid = order.get("client_order_id")
-    if not isinstance(cid, str) or not CLIENT_ID.match(cid):
+    if not isinstance(cid, str) or not CLIENT_ID.fullmatch(cid):
         reasons.append("client_order_id must be 8-40 letters, digits, - or _")
     elif cid in set(state["recent_client_ids"]):
         reasons.append(f"duplicate client_order_id {cid} (replayed proposal)")
@@ -206,6 +260,10 @@ def check(order: dict, policy: dict, state: dict, now: datetime) -> tuple[bool, 
 
     if state["kill_switch"] == "close_only" and not reduces:
         reasons.append("kill switch: close-only, order adds risk")
+    age = (now - state_time(state["as_of"])).total_seconds()
+    if not 0 <= age <= policy["max_state_age_seconds"]:
+        reasons.append(f"state as_of {state['as_of']} is {age:.0f}s from now (allowed 0-{policy['max_state_age_seconds']}s): "
+                       "refetch positions, orders and prices from the broker")
     if otype == "market" and not policy["allow_market_orders"]:
         reasons.append("market orders disabled by policy")
     if otype == "limit" and limit is None:
@@ -247,10 +305,11 @@ def check(order: dict, policy: dict, state: dict, now: datetime) -> tuple[bool, 
                     reasons.append(f"stop_loss {stop} on the wrong side of {price}")
                 elif dist > num(policy["max_stop_distance_pct"], "max_stop_distance_pct"):
                     reasons.append(f"stop {dist:.2f}% away, above max_stop_distance_pct")
-        if not in_window(now, policy["trading_window_utc"]):
-            reasons.append("outside the trading window")
-        if policy["weekdays_only"] and now.astimezone(timezone.utc).weekday() >= 5:
-            reasons.append("weekend")
+        tz = zone(policy["timezone"])
+        if not in_window(now, policy["trading_window"], tz):
+            reasons.append(f"outside the trading window ({policy['timezone']} time)")
+        if policy["weekdays_only"] and now.astimezone(tz).weekday() >= 5:
+            reasons.append(f"weekend ({policy['timezone']} time)")
     normalised = {"symbol": sym, "side": side, "qty": format(qty, "f"), "type": otype,
                   "limit_price": None if limit is None else format(limit, "f"),
                   "stop_loss": None if stop is None else format(stop, "f"),
@@ -258,12 +317,33 @@ def check(order: dict, policy: dict, state: dict, now: datetime) -> tuple[bool, 
     return (not reasons), reasons, normalised
 
 
+def record(state: dict, order: dict) -> dict:
+    """Return a new state that includes an order just sent to the broker (check()'s normalised order).
+
+    Call it under the same lock as check() and the broker submit and save the result, so
+    the next proposal sees this order in open_orders, its client ID and the day counter.
+    """
+    counter = "reducing_orders_today" if order["reduces_risk"] else "orders_today"
+    working = {"symbol": order["symbol"], "side": order["side"], "qty": order["qty"]}
+    return {**state, "open_orders": [*state["open_orders"], working],
+            "recent_client_ids": [*state["recent_client_ids"], order["client_order_id"]],
+            counter: state[counter] + 1}
+
+
 def _self_test() -> None:
+    try:
+        zone(EXAMPLE_POLICY["timezone"])
+    except (KeyError, ValueError, OSError):
+        raise SystemExit("order_gate self-test needs the IANA time-zone database: pip install tzdata") from None
     pol = json.loads(json.dumps(EXAMPLE_POLICY))
     st = {"positions": {"AAPL": "50"}, "open_orders": [], "prices": {"AAPL": "180", "MSFT": "400", "SPY": "600"},
           "orders_today": 3, "reducing_orders_today": 0, "pnl_today": "-120",
-          "recent_client_ids": ["agent-0001"], "kill_switch": "off"}
-    now = datetime(2026, 11, 24, 15, 0, tzinfo=timezone.utc)   # Tuesday 15:00 UTC
+          "recent_client_ids": ["agent-0001"], "kill_switch": "off", "as_of": "2026-11-24T14:59:58Z"}
+    now = datetime(2026, 11, 24, 15, 0, tzinfo=timezone.utc)   # Tuesday 15:00 UTC = 10:00 New York (EST)
+
+    def fresh(at: datetime) -> dict:
+        return {**st, "as_of": at.isoformat()}
+
     good = {"symbol": "AAPL", "side": "buy", "qty": "10", "type": "limit", "limit_price": "180.50",
             "stop_loss": "176", "client_order_id": "agent-0002", "reason": "breakout"}
     ok, why, norm = check(good, pol, st, now)
@@ -317,14 +397,51 @@ def _self_test() -> None:
     # malformed policy fails closed
     assert "symbols" in rej(policy={**pol, "symbols": "AAPL,MSFT"}, symbol="AAP")
     assert "max_position_qty" in rej(policy={**pol, "max_position_qty": 200})
-    assert "trading_window" in rej(policy={k: v for k, v in pol.items() if k != "trading_window_utc"})
+    assert "trading_window" in rej(policy={k: v for k, v in pol.items() if k != "trading_window"})
     # time: naive rejected, window, weekend, window across midnight
     assert "time-zone" in rej(at=datetime(2026, 11, 24, 15, 0))
-    assert "window" in rej(at=datetime(2026, 11, 24, 21, 30, tzinfo=timezone.utc))
-    assert "weekend" in rej(at=datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc))
-    night = {**pol, "trading_window_utc": ["22:00", "02:00"]}
-    assert check(good, night, st, datetime(2026, 11, 24, 23, 30, tzinfo=timezone.utc))[0]
-    assert not check(good, night, st, datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc))[0]
+    late = datetime(2026, 11, 24, 21, 30, tzinfo=timezone.utc)                  # 16:30 New York
+    assert "window" in rej(state=fresh(late), at=late)
+    sat = datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc)
+    assert "weekend" in rej(state=fresh(sat), at=sat)
+    night = {**pol, "timezone": "UTC", "trading_window": ["22:00", "02:00"]}
+    t1, t2 = datetime(2026, 11, 24, 23, 30, tzinfo=timezone.utc), datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    assert check(good, night, fresh(t1), t1)[0]
+    assert not check(good, night, fresh(t2), t2)[0]
+    # window and weekday follow the exchange's clock, including daylight saving time
+    june_open, june_late = (datetime(2026, 6, 16, h, m, tzinfo=timezone.utc) for h, m in ((14, 0), (20, 30)))
+    assert check(good, pol, fresh(june_open), june_open)[0]                     # 10:00 New York (EDT)
+    assert "window" in rej(state=fresh(june_late), at=june_late)               # 16:30 New York, after the close
+    fri_eve = datetime(2026, 11, 28, 3, 0, tzinfo=timezone.utc)                # Saturday UTC, Friday 22:00 New York
+    assert check(good, {**pol, "trading_window": ["20:00", "23:30"]}, fresh(fri_eve), fri_eve)[0]
+    assert "trading_window_utc" in rej(policy={**pol, "trading_window_utc": ["14:35", "20:55"]})
+    assert "timezone" in rej(policy={**pol, "timezone": "Mars/Olympus_Mons"})
+    # negative JSON numbers in state cannot loosen limits
+    assert "open order qty" in rej(order=flat_close, state={**cs, "open_orders": [{"symbol": "AAPL", "side": "sell", "qty": -50}]})
+    for counter in ("orders_today", "reducing_orders_today"):
+        assert counter in rej(state={**st, counter: -100}), counter
+    assert "qty" in rej(qty=-10)
+    # client IDs must match in full: "agent-0001\n" is not a new ID
+    assert "client_order_id" in rej(client_order_id="agent-0001\n")
+    # bad policy values reject instead of raising
+    assert "max_position_qty" in rej(policy={**pol, "max_position_qty": {"default": "two hundred"}})
+    assert "max_position_qty.SPY" in rej(policy={**pol, "max_position_qty": {"default": "200", "SPY": -1}})
+    assert "trading_window" in rej(policy={**pol, "trading_window": ["09:35Z", "15:55Z"]})
+    # state must be fresh: old, future-dated or offset-less snapshots reject every order
+    assert "refetch" in rej(state={**st, "as_of": "2026-11-24T14:58:00Z"})
+    assert "refetch" in rej(order=flat_close, state={**st, "as_of": "2026-11-24T15:00:30+00:00"})
+    assert "as_of" in rej(state={**st, "as_of": "2026-11-24T14:59:58"})
+    # record() makes the next check see what was just sent
+    big = {**st, "positions": {"AAPL": "150"}}
+    ok, _, sent = check({**good, "qty": "30"}, pol, big, now)
+    after = record(big, sent)
+    assert ok and after["orders_today"] == 4 and big["orders_today"] == 3
+    assert after["open_orders"] == [{"symbol": "AAPL", "side": "buy", "qty": "30"}]
+    second = {**good, "qty": "25", "client_order_id": "agent-0003"}
+    assert check(second, pol, big, now)[0]                                       # 175 without the first order
+    assert "worst-case position 205" in rej(order=second, state=after)
+    assert "duplicate" in rej(order={**good, "qty": "30"}, state=after)
+    assert record(cs, check(flat_close, pol, cs, now)[2])["reducing_orders_today"] == 1
     # missing price blocks; JSON numbers accepted; output has no exponent
     assert "reference price" in rej(state={**st, "prices": {}})
     assert "position snapshot" in rej(state={**st, "positions": {}})         # empty broker reply is not "flat"
