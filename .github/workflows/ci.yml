@@ -25,6 +25,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Validate marketplace, plugin and every skill
         run: python tests/validate_repo.py
+      - name: Time-zone database for order_gate (Windows Python has none)
+        run: python -m pip install tzdata
       - name: Script self-tests
         run: |
           python plugins/agent-trading-guard/skills/order-gate/scripts/order_gate.py --self-test

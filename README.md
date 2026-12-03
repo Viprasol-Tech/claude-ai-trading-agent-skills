@@ -74,7 +74,8 @@ bash install.sh                                        # macOS / Linux
 powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
 ```
 
-No API keys, no accounts, no network calls. The scripts need only Python 3.10+.
+No API keys, no accounts, no network calls. The scripts need only Python 3.10+
+(on Windows, `pip install tzdata` so `order_gate.py` can read exchange time zones).
 
 ## 🧰 Bundled scripts
 
