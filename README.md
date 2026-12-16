@@ -2,7 +2,9 @@
 
 <img src=".github/social-preview.png" alt="Claude AI Trading Agent Skills: Claude Code skills for LLM trading agents that cannot blow up an account." width="100%">
 
-### Claude Code skills for AI trading agents that cannot blow up an account
+# Claude AI Trading Agent Skills: Order Gates and Guardrails
+
+Claude Code skills for AI trading agents that cannot blow up an account.
 
 **The model proposes, code decides · deterministic order gate · prompt-injection defence · training-data leakage in LLM backtests · safe broker MCP servers · audit trails**<br>
 For TradingAgents-style multi-agent systems, Claude and GPT trading bots, and broker MCP servers.
@@ -13,7 +15,7 @@ For TradingAgents-style multi-agent systems, Claude and GPT trading bots, and br
 [![Skills](https://img.shields.io/badge/skills-6-765820?style=for-the-badge)](#-whats-inside)
 [![CI](https://img.shields.io/github/actions/workflow/status/Viprasol-Tech/claude-ai-trading-agent-skills/ci.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills/actions/workflows/ci.yml)
 
-[Quick start](#-quick-start) · [What's inside](#-whats-inside) · [Examples](#-just-ask) · [Scripts](#-bundled-scripts) · [Changelog](CHANGELOG.md)
+[Quick start](#-quick-start) · [What's inside](#-whats-inside) · [Examples](#-just-ask) · [Scripts](#-bundled-scripts) · [Questions](#-questions-people-ask) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -65,7 +67,15 @@ Want every Viprasol plugin? Add the [Viprasol marketplace](https://github.com/Vi
 `claude plugin marketplace add Viprasol-Tech/claude-plugins`, then
 `claude plugin install <plugin>@viprasol`.
 
-**Option B: installer** (copies the skills to `~/.claude/skills`)
+**Option B: the open `skills` installer** ([skills.sh](https://skills.sh), needs Node.js)
+
+```bash
+npx skills add Viprasol-Tech/claude-ai-trading-agent-skills --agent claude-code
+```
+
+Choose all skills when it asks: some of them share a script.
+
+**Option C: installer** (copies the skills to `~/.claude/skills`)
 
 ```bash
 git clone https://github.com/Viprasol-Tech/claude-ai-trading-agent-skills
@@ -103,6 +113,30 @@ post-cutoff  n=60    mean=-0.0377% hit=46.7% t=-0.21
 pre better than post: t=3.08, one-sided p=0.0010
 VERDICT: LEAKAGE LIKELY: pre-cutoff results are significantly better than post-cutoff
 ```
+
+## ❓ Questions people ask
+
+### Why does my LLM trading backtest look great before the model's training cutoff?
+
+A backtest over dates before the model's training cutoff measures recall, not skill, because the model has already read what happened. Masking tickers, names and dates reduces but does not remove that leakage. Only post-cutoff results count as evidence, so forward-test the agent on paper going forward. Everything before the cutoff is at best a smoke test of the plumbing.
+[More on this](plugins/agent-trading-guard/skills/llm-backtest-leakage/SKILL.md)
+
+### How do I block a broker MCP tool call in Claude Code with a PreToolUse hook?
+
+A PreToolUse hook blocks an MCP tool call when it exits with code 2, and its stderr goes back to the agent. A hook's allow does not override deny or ask rules. Hook matchers are regular expressions, so anchor them, for example `^mcp__broker-trade__.*$`.
+[More on this](plugins/agent-trading-guard/skills/broker-mcp-servers/SKILL.md)
+
+### Can prompt injection make an AI trading bot place bad orders?
+
+Yes. A trading agent reads headlines, tweets and filings written by strangers, and any of them can contain instructions. As of November 2026 providers say prompt injection is not solved. Assume it will sometimes succeed: give the component that reads untrusted text no trade or transfer tools, and send every order through deterministic checks outside the model.
+[More on this](plugins/agent-trading-guard/skills/prompt-injection-defense/SKILL.md)
+
+### Is an LLM agent placing orders through a broker API algorithmic trading in India?
+
+Yes, as of November 2026. An LLM agent placing orders through a broker API is algorithmic trading under SEBI's retail algo framework, which involves a static IP, algo IDs and a registration threshold on order rate. Whether SEBI's AI/ML guidelines for market participants have been finalised is not confirmed; press reports say not.
+[More on this](plugins/agent-trading-guard/skills/agent-ops-audit/SKILL.md)
+
+Answers come from the linked skills, checked in November and December 2026. Rules, fees and limits change, so confirm one before you rely on it.
 
 ## 🗂️ Repository layout
 
