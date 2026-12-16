@@ -72,6 +72,9 @@ def check_skill(skill_dir: Path) -> None:
         fail(f"{rel}/SKILL.md: name '{name}' must equal the folder name '{skill_dir.name}'")
     if not NAME_RE.match(name or "-"):
         fail(f"{rel}/SKILL.md: name must be lowercase letters, digits and hyphens")
+    raw = fm.get("description", "")
+    if raw[:1] not in ("'", '"') and (": " in raw or " #" in raw or raw[:1] in "[{&*!|>%@`"):
+        fail(f"{rel}/SKILL.md: description is not valid YAML; avoid ': ' and ' #' or quote it")
     if len(desc) < 80:
         fail(f"{rel}/SKILL.md: description is missing or too short to trigger reliably")
     if len(desc) > MAX_DESCRIPTION:
